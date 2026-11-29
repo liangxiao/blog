@@ -223,6 +223,7 @@ class BlogView extends ItemView {
     const actions = card.createDiv({ cls: 'blog-actions blog-current-actions' });
     button(actions, { text: '属性', icon: 'pencil', onClick: () => this.plugin.editProperties(file) });
     button(actions, { text: '预览', icon: 'eye', disabled: busy, onClick: () => this.plugin.preview(file) });
+    button(actions, { text: '公众号', icon: 'smartphone', tooltip: '公众号实时预览与一键带图复制', onClick: () => this.plugin.openWechatPreview(file) });
     const publishLabel = info.published ? (info.status.id === 'published' ? '重新发布' : '发布更新') : '发布';
     button(actions, { text: publishLabel, icon: 'send', cls: 'mod-cta', disabled: busy || blocking.length > 0, tooltip: blocking.length ? `先补全：${blocking.map(b => b.label).join('、')}` : undefined, onClick: () => this.plugin.publish(file) });
   }
