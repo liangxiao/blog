@@ -117,6 +117,29 @@ class Runner {
       });
     });
   }
+
+  // Runs a local script whose final stdout line is a JSON payload.
+  runJson(script, args, { timeout = 120000 } = {}) {
+    return new Promise((resolve, reject) => {
+      const problems = this.diagnose();
+      if (problems.length) return reject(new Error(problems.join('；')));
+      const { env } = buildEnv(this.config);
+      const child = spawn(this.config.nodePath, [path.join(this.config.repoPath, script), ...args], { cwd: this.config.repoPath, env, shell: false });
+      let output = '', errors = '';
+      const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error('操作超时，请检查网络后重试')); }, timeout);
+      child.stdout.on('data', d => output += d);
+      child.stderr.on('data', d => errors += d);
+      child.on('error', error => { clearTimeout(timer); reject(new Error(`无法启动 Node.js：${error.message}`)); });
+      child.on('close', code => {
+        clearTimeout(timer);
+        let result;
+        try { result = JSON.parse(output.trim().split('\n').at(-1)); }
+        catch { return reject(new Error(stripAnsi(errors).trim().split('\n').at(-1) || '操作没有返回结果')); }
+        if (code !== 0 || result.ok === false || result.error) reject(new Error(result.error || stripAnsi(errors).trim() || '操作失败'));
+        else resolve(result);
+      });
+    });
+  }
 }
 
 module.exports = { Runner, systemProxy, buildEnv };

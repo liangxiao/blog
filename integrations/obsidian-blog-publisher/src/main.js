@@ -7,11 +7,25 @@ const fields = require('../site-fields.json');
 const { Runner } = require('./runner');
 const { Operation } = require('./operation');
 const { BlogView, VIEW_TYPE } = require('./view');
+const { WechatPreviewView, WECHAT_VIEW_TYPE } = require('./wechat-view');
 const { BlogSettingTab } = require('./settings');
 const { NewPostModal, PropertiesModal, ConfirmModal, ImagePicker, ConflictsModal } = require('./modals');
 const { isArticle, articleInfo, checklist } = require('./articles');
 
-const DEFAULTS = { repoPath: '', nodePath: '/usr/local/bin/node', proxyMode: 'system', proxyUrl: '', confirmPublish: true, checkOnStartup: true };
+const DEFAULTS = {
+  repoPath: '',
+  nodePath: '/usr/local/bin/node',
+  proxyMode: 'system',
+  proxyUrl: '',
+  confirmPublish: true,
+  checkOnStartup: true,
+  wechatTheme: 'book',
+  wechatFontSize: 17,
+  wechatIncludeCover: false,
+  wechatFootnotes: true,
+  wechatIncludeFooter: true,
+  wechatPhoneFrame: true,
+};
 
 module.exports = class BlogPublisher extends Plugin {
   async onload() {
@@ -21,6 +35,8 @@ module.exports = class BlogPublisher extends Plugin {
     this.readSiteInfo();
 
     this.registerView(VIEW_TYPE, leaf => new BlogView(leaf, this));
+    this.registerView(WECHAT_VIEW_TYPE, leaf => new WechatPreviewView(leaf, this));
+    this.wechatImageCache = new Map();
     this.settingsTab = new BlogSettingTab(this.app, this);
     this.addSettingTab(this.settingsTab);
     this.addRibbonIcon('notebook-pen', '博客', () => this.revealView());
@@ -38,6 +54,7 @@ module.exports = class BlogPublisher extends Plugin {
       },
     });
     this.addCommand({ id: 'open-panel', name: '打开博客面板', callback: () => this.revealView() });
+    this.addCommand({ id: 'wechat-preview', name: '公众号预览与复制', callback: () => this.openWechatPreview(this.app.workspace.getActiveFile()) });
     this.addCommand({ id: 'new', name: '新建文章', callback: () => this.newPost() });
     articleCommand('publish', '发布当前文章', file => this.publish(file));
     articleCommand('preview', '预览当前文章', file => this.preview(file));
@@ -69,7 +86,52 @@ module.exports = class BlogPublisher extends Plugin {
       const url = new URL(site.url);
       this.siteUrl = url.protocol === 'https:' ? url.href.replace(/\/?$/, '/') : null;
       this.siteTitle = site.title;
-    } catch { this.siteUrl = null; this.siteTitle = null; }
+      this.siteAuthor = site.author || '';
+      this.siteAccent = site.accentLight || '#b23a2a';
+    } catch { this.siteUrl = null; this.siteTitle = null; this.siteAuthor = ''; this.siteAccent = '#b23a2a'; }
+  }
+
+  get wechatPrefs() {
+    return {
+      theme: this.config.wechatTheme || 'book',
+      fontSize: Number(this.config.wechatFontSize) || 17,
+      includeCover: Boolean(this.config.wechatIncludeCover),
+      footnotes: this.config.wechatFootnotes !== false,
+      includeFooter: this.config.wechatIncludeFooter !== false,
+      phoneFrame: this.config.wechatPhoneFrame !== false,
+    };
+  }
+
+  async updateWechatPrefs(patch) {
+    if ('theme' in patch) this.config.wechatTheme = patch.theme;
+    if ('fontSize' in patch) this.config.wechatFontSize = patch.fontSize;
+    if ('includeCover' in patch) this.config.wechatIncludeCover = patch.includeCover;
+    if ('footnotes' in patch) this.config.wechatFootnotes = patch.footnotes;
+    if ('includeFooter' in patch) this.config.wechatIncludeFooter = patch.includeFooter;
+    if ('phoneFrame' in patch) this.config.wechatPhoneFrame = patch.phoneFrame;
+    await this.saveData(this.config);
+  }
+
+  async openWechatPreview(file) {
+    let leaf = this.app.workspace.getLeavesOfType(WECHAT_VIEW_TYPE)[0];
+    if (!leaf) {
+      leaf = this.app.workspace.getRightLeaf(false);
+      await leaf.setViewState({ type: WECHAT_VIEW_TYPE, active: true });
+    }
+    this.app.workspace.revealLeaf(leaf);
+    if (file?.extension === 'md') leaf.view?.setFile?.(file);
+  }
+
+  async uploadWechatImages(file, includeCover = false) {
+    const cacheKey = `${file.path}|${file.stat?.mtime || 0}|${includeCover ? '1' : '0'}`;
+    if (this.wechatImageCache?.has(cacheKey)) {
+      return { ok: true, urls: this.wechatImageCache.get(cacheKey), uploaded: 0, skipped: 0 };
+    }
+    const args = [this.vaultPath, path.join(this.vaultPath, file.path)];
+    if (includeCover) args.push('--cover');
+    const result = await this.runner.runJson('scripts/wechat-media.mjs', args, { timeout: 180000 });
+    this.wechatImageCache?.set(cacheKey, result.urls || {});
+    return result;
   }
 
   onConfigChanged() { this.readSiteInfo(); this.rerender(); }
